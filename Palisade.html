@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Palisade</title>
+<style>
+:root{--bg:#fff;--ink:#1d2a22;--mute:#6b7d71;--line:#dfeae2;--soft:#f1f8f3;--green:#7cc78f;--deep:#2e9e57;--wave:#a9dcb6;--grid:#e6f0e9;color-scheme:light;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101712;--ink:#e6f0e9;--mute:#8da095;--line:#25322a;--soft:#17211a;--green:#4f9c63;--deep:#6fd48c;--wave:#2f5a3a;--grid:#1d2a21;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101712;--ink:#e6f0e9;--mute:#8da095;--line:#25322a;--soft:#17211a;--green:#4f9c63;--deep:#6fd48c;--wave:#2f5a3a;--grid:#1d2a21;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 48px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+h1{margin:0;font-size:22px;font-weight:600;letter-spacing:.01em}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px}
+label{color:var(--mute);font-size:13px}
+button,select,input{font:inherit;color:var(--ink)}
+button,.file{border:1px solid var(--line);background:var(--bg);padding:7px 14px;border-radius:8px;cursor:pointer}
+button:hover:not(:disabled),.file:hover{background:var(--soft)}
+button:disabled{opacity:.4;cursor:default}
+button.main{background:var(--green);border-color:var(--green);color:#0f2a18}
+button.main:hover:not(:disabled){background:var(--deep);border-color:var(--deep)}
+:focus-visible{outline:2px solid var(--deep);outline-offset:2px}
+input[type=number],select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 8px}
+input[type=number]{width:96px}
+#cv{width:100%;height:170px;display:block;border:1px solid var(--line);border-radius:10px;background:var(--bg);margin-bottom:10px}
+#seek{width:100%;accent-color:var(--deep);margin:0 0 14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border-radius:999px;padding:4px 13px}
+.chip[aria-pressed=true]{background:var(--soft);border-color:var(--deep);color:var(--deep)}
+.sec{margin-top:26px}
+.sec>label{display:block;margin-bottom:8px}
+textarea{width:100%;height:120px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--soft);color:var(--ink);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
+#status,#time{color:var(--mute);font-size:13px}
+#spd{width:74px}
+.cw{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.cw button{border:0;border-radius:0;background:transparent;padding:4px 6px 4px 13px}
+.cw .x{padding:4px 11px 4px 4px;color:var(--mute)}
+.cw.on{background:var(--soft);border-color:var(--deep)}
+.cw.on button:first-child{color:var(--deep)}
+.cw button:hover:not(:disabled){background:transparent}
+.cw .x:hover{color:var(--ink)}
+.cw button:focus-visible{outline-offset:-2px}
+.sp{flex:1}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Palisade</h1>
+  <label class="file">Open audio<input id="file" type="file" accept="audio/*" hidden></label>
+</header>
+
+<div class="row">
+  <label for="bpm">BPM</label><input id="bpm" type="number" step="0.01" min="1" value="120">
+  <label for="off">Offset (s)</label><input id="off" type="number" step="0.001" value="0">
+  <button id="detect" disabled>Detect</button>
+  <span id="status"></span>
+</div>
+
+<canvas id="cv"></canvas>
+<input id="seek" type="range" min="0" max="1" step="0.01" value="0" disabled aria-label="Position">
+
+<div class="row">
+  <button id="play" class="main" disabled>Play</button>
+  <button id="clear" disabled>Clear taps</button>
+  <label for="spd">Speed</label>
+  <select id="spdSel"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="" hidden>Custom</option></select>
+  <input id="spd" type="number" step="0.05" min="0.1" max="4" value="1" aria-label="Custom speed">
+  <span id="time">0.00 / 0.00</span>
+  <span class="sp"></span>
+  <span id="count" id="count">0 taps</span>
+</div>
+
+<div class="sec">
+  <label>Snap to (beats)</label>
+  <div class="chips" id="chips"></div>
+  <div class="row" style="margin:12px 0 0">
+    <label for="cust">1 /</label><input id="cust" type="number" min="1" max="64" step="1" placeholder="n">
+    <button id="add">Add</button>
+  </div>
+</div>
+
+<div class="sec">
+  <div class="row" style="margin-bottom:8px">
+    <label for="fmt">Output</label>
+    <select id="fmt"><option value="b">Beats</option><option value="s">Seconds</option></select>
+    <span class="sp"></span>
+    <button id="copy">Copy</button>
+  </div>
+  <textarea id="out" readonly></textarea>
+</div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let ac=null,buf=null,pk=null,fps=200,dur=0,mx=1;
+let audio=null,url=null,playing=false,pausePos=0,rate=1,aT=0,aP=0,lastP=0;
+let taps=[],snapped=[],bins=null,binDur=.02;
+let divs=[["2",2,0],["1",1,0],["1/2",.5,0],["1/3",1/3,0],["1/4",.25,1],["1/6",1/6,0],["1/8",.125,0],["1/12",1/12,0],["1/16",.0625,0]];
+
+/* ---------- audio loading ---------- */
+$("file").onchange=async e=>{
+  const f=e.target.files[0]; if(!f)return;
+  pause(); taps=[]; pausePos=0;
+  $("status").textContent="Loading…";
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    buf=await ac.decodeAudioData(await f.arrayBuffer());
+  }catch(err){$("status").textContent="Could not read this file.";return}
+  dur=buf.duration; $("seek").max=dur;
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(f); audio=new Audio(url); audio.preload="auto";
+  audio.preservesPitch=true; audio.mozPreservesPitch=true; audio.webkitPreservesPitch=true;
+  audio.onended=()=>{if(playing){playing=false;pausePos=dur;draw()}};
+  ["detect","play","clear","seek"].forEach(i=>$(i).disabled=false);
+  analyze();
+};
+$("detect").onclick=analyze;
+
+/* ---------- BPM + offset detection ---------- */
+function analyze(){
+  $("status").textContent="Analyzing…";
+  setTimeout(()=>{
+    const r=detect(buf);
+    $("bpm").value=r.bpm; $("off").value=r.offset.toFixed(3);
+    $("status").textContent=""; update();
+  },30);
+}
+function detect(b){
+  const sr=b.sampleRate,hop=Math.round(sr/200),n=b.length;
+  fps=sr/hop;
+  const c0=b.getChannelData(0),c1=b.numberOfChannels>1?b.getChannelData(1):c0;
+  const F=Math.floor((n-hop*2)/hop);
+  pk=new Float32Array(F); const rms=new Float32Array(F); mx=1e-6;
+  for(let i=0;i<F;i++){
+    let s=0,p=0;
+    for(let j=i*hop,e=j+hop*2;j<e;j++){const v=(c0[j]+c1[j])*.5;s+=v*v;const a=v<0?-v:v;if(a>p)p=a}
+    rms[i]=Math.sqrt(s/(hop*2)); pk[i]=p; if(p>mx)mx=p;
+  }
+  // coarse, smoothed bars for display (20 ms each)
+  binDur=4/fps; const raw=new Float32Array(Math.ceil(F/4));
+  for(let i=0;i<F;i++){const k=(i/4)|0;if(pk[i]>raw[k])raw[k]=pk[i]}
+  bins=new Float32Array(raw.length); mx=1e-6;
+  for(let k=0;k<raw.length;k++){
+    bins[k]=.25*(raw[k-1]||raw[k])+.5*raw[k]+.25*(raw[k+1]||raw[k]);
+    if(bins[k]>mx)mx=bins[k];
+  }
+  const N=Math.min(F,Math.floor(fps*240));
+  const env=new Float32Array(N); let prev=0;
+  for(let i=0;i<N;i++){const e=Math.log(1+60*rms[i]);env[i]=Math.max(0,e-prev);prev=e}
+  // coarse tempo by autocorrelation, 60-200 BPM, with a mild preference near 120
+  let best=-1,bl=0;
+  for(let l=Math.floor(fps*60/200);l<=Math.ceil(fps);l++){
+    let s=0;for(let i=0;i+l<N;i++)s+=env[i]*env[i+l];
+    const bpm=60*fps/l,w=Math.exp(-.5*Math.pow(Math.log2(bpm/120)/.9,2));
+    s=s/(N-l)*w; if(s>best){best=s;bl=l}
+  }
+  const b0=60*fps/bl;
+  // fine tempo + phase by comb scoring
+  const score=(bpm,ph)=>{
+    const P=60*fps/bpm;let s=0;
+    for(let t=ph;t<N-1;t+=P){const i=t|0,f=t-i;s+=env[i]*(1-f)+env[i+1]*f}
+    return s/Math.floor(N/P);
+  };
+  const phase=bpm=>{
+    const P=60*fps/bpm;let bp=0,bs=-1;
+    for(let ph=0;ph<P;ph+=.5){const s=score(bpm,ph);if(s>bs){bs=s;bp=ph}}
+    return [bp,bs];
+  };
+  let bb=b0,bph=0,bsc=-1;
+  for(let bpm=b0*.97;bpm<=b0*1.03;bpm+=.05){
+    const [p,s]=phase(bpm);if(s>bsc){bsc=s;bb=bpm;bph=p}
+  }
+  const r=Math.round(bb);
+  if(Math.abs(bb-r)<.12){bb=r;bph=phase(r)[0]}
+  // refine: every strong onset near the grid gives a position within one beat
+  // (its time minus as many beat lengths as fit); average those, weighted by strength
+  const P=60*fps/bb; let emax=0;
+  for(let i=0;i<N;i++)if(env[i]>emax)emax=env[i];
+  for(let pass=0;pass<3;pass++){
+    let sw=0,sr2=0;
+    for(let i=1;i<N-1;i++){
+      const v=env[i]; if(v<emax*.25||v<env[i-1]||v<env[i+1])continue;
+      let q=((i-bph)%P+P)%P; if(q>P/2)q-=P;
+      if(Math.abs(q)<P/6){sw+=v;sr2+=v*q}
+    }
+    if(sw>0)bph+=sr2/sw;
+  }
+  bph=((bph%P)+P)%P;
+  return {bpm:+bb.toFixed(2),offset:bph/fps};
+}
+
+/* ---------- playback ---------- */
+// Playback uses an audio element so speed changes keep the original pitch.
+// Its clock updates in small steps, so between updates the position is
+// estimated from the real clock and never allowed to move backwards.
+function getPos(){
+  if(!playing)return pausePos;
+  const ct=audio.currentTime,now=performance.now();
+  if(ct!==aT){aT=ct;aP=now}
+  let p=Math.min(dur,aT+(now-aP)/1000*rate);
+  if(p<lastP&&lastP-p<.1)p=lastP;
+  lastP=p;return p;
+}
+function play(){
+  if(!audio)return;
+  if(pausePos>=dur-.05)pausePos=0;
+  rate=clampR(+$("spd").value);
+  audio.playbackRate=rate; audio.currentTime=pausePos;
+  aT=pausePos; aP=performance.now(); lastP=pausePos; playing=true;
+  const pr=audio.play(); if(pr&&pr.catch)pr.catch(()=>{playing=false;draw()});
+  loop();
+}
+function pause(){
+  if(!playing)return;
+  pausePos=getPos(); playing=false; audio.pause();
+  draw();
+}
+$("play").onclick=e=>{playing?pause():play();e.currentTarget.blur()};
+const clampR=v=>Math.min(4,Math.max(.1,v||1));
+function respeed(){
+  if(!playing)return;
+  const p=getPos(); rate=clampR(+$("spd").value); audio.playbackRate=rate;
+  aT=audio.currentTime; aP=performance.now(); lastP=p;
+}
+$("spdSel").onchange=e=>{$("spd").value=e.target.value;e.target.blur();respeed()};
+$("spd").onchange=()=>{
+  const v=clampR(+$("spd").value);$("spd").value=v;
+  const o=[...$("spdSel").options].find(o=>o.value!==""&&+o.value===v);
+  $("spdSel").value=o?o.value:"";respeed();
+};
+let wasPlaying=false;
+$("seek").oninput=e=>{if(playing){pause();wasPlaying=true}pausePos=+e.target.value;draw()};
+$("seek").onchange=e=>{if(wasPlaying){wasPlaying=false;play()}e.target.blur()};
+$("clear").onclick=e=>{taps=[];update();e.currentTarget.blur()};
+function loop(){draw();if(playing)requestAnimationFrame(loop)}
+
+/* ---------- tapping ---------- */
+addEventListener("keydown",e=>{
+  if(!playing||e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
+  const t=e.target.tagName; if(t==="INPUT"&&e.target.type==="number"||t==="TEXTAREA"||t==="SELECT")return;
+  e.preventDefault(); taps.push(getPos()); update();
+});
+
+/* ---------- snapping ---------- */
+function params(){return {bpm:Math.max(1,+$("bpm").value||120),off:+$("off").value||0}}
+function update(){
+  const {bpm,off}=params(); const on=divs.filter(d=>d[2]).map(d=>d[1]);
+  const map=new Map();
+  taps.forEach((t,i)=>{
+    const beat=(t-off)*bpm/60; let c=beat,e=Infinity;
+    if(on.length)for(const d of on){const k=Math.round(beat/d)*d,x=Math.abs(k-beat);if(x<e-1e-9){e=x;c=k}}
+    const key=Math.round(c*1e6),m=map.get(key);
+    if(m)m.idx.push(i);else map.set(key,{b:c,idx:[i]});
+  });
+  snapped=[...map.values()].sort((a,b)=>a.b-b.b).map(x=>({b:x.b,idx:x.idx,s:off+x.b*60/bpm}));
+  const secs=$("fmt").value==="s";
+  const lab=x=>secs?+x.s.toFixed(3):+x.b.toFixed(4);
+  $("out").value=snapped.map(lab).join(", ");
+  $("count").textContent=taps.length+" taps";
+  draw();
+}
+["bpm","off","fmt"].forEach(i=>$(i).oninput=update);
+
+/* ---------- snap chips ---------- */
+function chips(){
+  const box=$("chips"); box.innerHTML="";
+  divs.sort((a,b)=>b[1]-a[1]).forEach(d=>{
+    const w=document.createElement("span"); w.className="cw"+(d[2]?" on":"");
+    const b=document.createElement("button"); b.textContent=d[0]; b.setAttribute("aria-pressed",!!d[2]);
+    b.onclick=()=>{d[2]=d[2]?0:1;chips();update()};
+    const x=document.createElement("button"); x.className="x"; x.textContent="×"; x.setAttribute("aria-label","Remove "+d[0]);
+    x.onclick=()=>{divs=divs.filter(v=>v!==d);chips();update()};
+    w.append(b,x); box.appendChild(w);
+  });
+}
+$("add").onclick=()=>{
+  const n=Math.round(+$("cust").value); if(!(n>=1))return;
+  const l="1/"+n; if(!divs.some(d=>d[0]===l))divs.push([l,1/n,1]);
+  $("cust").value=""; chips(); update();
+};
+$("copy").onclick=async e=>{
+  const b=e.currentTarget;
+  try{await navigator.clipboard.writeText($("out").value)}catch(x){$("out").select();document.execCommand("copy")}
+  b.textContent="Copied"; setTimeout(()=>b.textContent="Copy",1200);
+};
+
+/* ---------- drawing ---------- */
+const cv=$("cv"),g=cv.getContext("2d");
+function size(){const d=devicePixelRatio||1;cv.width=cv.clientWidth*d;cv.height=cv.clientHeight*d;draw()}
+addEventListener("resize",size);
+function draw(){
+  const d=devicePixelRatio||1,W=cv.width,H=cv.height,cs=getComputedStyle(document.documentElement);
+  const col=n=>cs.getPropertyValue(n).trim();
+  g.clearRect(0,0,W,H);
+  const pos=getPos(),pps=150*d,half=W/2/pps;
+  const {bpm,off}=params(),sb=60/bpm;
+  // beat grid
+  g.fillStyle=col("--grid");
+  for(let k=Math.ceil((pos-half-off)/sb);;k++){
+    const t=off+k*sb;if(t>pos+half)break;
+    g.fillRect(Math.round(W/2+(t-pos)*pps),0,Math.max(1,d),H);
+  }
+  // waveform
+  if(bins){
+    g.fillStyle=col("--wave");
+    const base=Math.round(W/2-pos*pps),step=binDur*pps,bw=Math.max(1,Math.round(step)-Math.max(1,d));
+    const i0=Math.max(0,Math.floor((pos-half)/binDur)),i1=Math.min(bins.length-1,Math.ceil((pos+half)/binDur));
+    for(let i=i0;i<=i1;i++){
+      const h=Math.max(2*d,Math.pow(bins[i]/mx,.7)*H*.85);
+      g.fillRect(base+Math.round(i*step),Math.round((H-h)/2),bw,h);
+    }
+  }
+  // snapped taps
+  g.fillStyle=col("--deep");
+  for(const s of snapped){const x=W/2+(s.s-pos)*pps;if(x>-4&&x<W+4)g.fillRect(Math.round(x)-d,0,2*d,H)}
+  // playhead
+  g.fillStyle=col("--ink");g.fillRect(Math.round(W/2),0,d,H);
+  $("time").textContent=pos.toFixed(2)+" / "+dur.toFixed(2);
+  if(document.activeElement!==$("seek"))$("seek").value=pos;
+  $("play").textContent=playing?"Pause":"Play";
+}
+chips(); size(); update();
+</script>
+</body>
+</html>
