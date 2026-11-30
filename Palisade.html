@@ -89,7 +89,7 @@ textarea{width:100%;height:120px;border:1px solid var(--line);border-radius:10px
 <div class="sec">
   <div class="row" style="margin-bottom:8px">
     <label for="fmt">Output</label>
-    <select id="fmt"><option value="b">Beats</option><option value="s">Seconds</option></select>
+    <select id="fmt"><option value="b">Beats</option><option value="s">Seconds</option><option value="t">tap;X lines</option></select>
     <span class="sp"></span>
     <button id="copy">Copy</button>
   </div>
@@ -326,7 +326,7 @@ function update(){
   snapped=[...map.values()].sort((a,b)=>a.b-b.b).map(x=>({b:x.b,idx:x.idx,s:off+x.b*60/bpm}));
   const secs=$("fmt").value==="s";
   const lab=x=>secs?+x.s.toFixed(3):+x.b.toFixed(4);
-  $("out").value=snapped.map(lab).join(", ");
+  $("out").value=$("fmt").value==="t"?snapped.map(x=>"tap;"+lab(x)).join("\n"):snapped.map(lab).join(", ");
   const L=$("list");L.innerHTML="";
   snapped.forEach(sn=>{
     const b=document.createElement("button");b.className="tg";b.textContent=lab(sn)+" ×";
@@ -391,6 +391,12 @@ function draw(){
   for(const s of snapped){const x=W/2+(s.s-pos)*pps;if(x>-4&&x<W+4)g.fillRect(Math.round(x)-d,0,2*d,H)}
   // playhead
   g.fillStyle=col("--ink");g.fillRect(Math.round(W/2),0,d,H);
+  // beat numbers
+  g.font=(11*d)+"px Helvetica,Arial,sans-serif";g.textBaseline="top";g.fillStyle=col("--mute");
+  for(let k=Math.ceil((pos-half-off)/sb);;k++){
+    const t=off+k*sb;if(t>pos+half)break;
+    g.fillText(String(k),Math.round(W/2+(t-pos)*pps)+4*d,4*d);
+  }
   $("time").textContent=pos.toFixed(2)+" / "+dur.toFixed(2);
   if(document.activeElement!==$("seek"))$("seek").value=pos;
   $("play").textContent=playing?"Pause":"Play";
