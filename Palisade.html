@@ -36,6 +36,8 @@ input[type=number]{width:96px}
 textarea{width:100%;height:120px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--soft);color:var(--ink);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
 #status,#time{color:var(--mute);font-size:13px}
 #spd{width:74px}
+#list{max-height:140px;overflow:auto;margin-top:10px}
+.tg{border-radius:999px;padding:2px 10px;font-size:13px}
 .cw{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
 .cw button{border:0;border-radius:0;background:transparent;padding:4px 6px 4px 13px}
 .cw .x{padding:4px 11px 4px 4px;color:var(--mute)}
@@ -92,6 +94,7 @@ textarea{width:100%;height:120px;border:1px solid var(--line);border-radius:10px
     <button id="copy">Copy</button>
   </div>
   <textarea id="out" readonly></textarea>
+  <div class="chips" id="list"></div>
 </div>
 </main>
 
@@ -135,6 +138,10 @@ function detect(b){
   fps=sr/hop;
   const c0=b.getChannelData(0),c1=b.numberOfChannels>1?b.getChannelData(1):c0;
   const F=Math.floor((n-hop*2)/hop);
+  // low band (below ~150 Hz): kick drums, which usually sit on the beat
+  const nS=Math.min(n,Math.floor(sr*240)),lp=new Float32Array(nS+hop*4);
+  {const al=1-Math.exp(-2*Math.PI*150/sr);let y1=0,y2=0;
+   for(let j=0;j<nS;j++){y1+=al*((c0[j]+c1[j])*.5-y1);y2+=al*(y1-y2);lp[j]=y2}}
   pk=new Float32Array(F); const rms=new Float32Array(F); mx=1e-6;
   for(let i=0;i<F;i++){
     let s=0,p=0;
@@ -152,6 +159,15 @@ function detect(b){
   const N=Math.min(F,Math.floor(fps*240));
   const env=new Float32Array(N); let prev=0;
   for(let i=0;i<N;i++){const e=Math.log(1+60*rms[i]);env[i]=Math.max(0,e-prev);prev=e}
+  {
+    const envL=new Float32Array(N);let pv=0,m1=0,m2=0;
+    for(let i=0;i<N;i++){
+      let s=0;for(let j=i*hop,e=j+hop*2;j<e;j++)s+=lp[j]*lp[j];
+      const e2=Math.log(1+60*Math.sqrt(s/(hop*2)));envL[i]=Math.max(0,e2-pv);pv=e2;m1+=env[i];m2+=envL[i];
+    }
+    const k=m2>0?1.5*m1/m2:0;
+    for(let i=0;i<N;i++)env[i]+=k*envL[i];
+  }
   // coarse tempo by autocorrelation, 60-200 BPM, with a mild preference near 120
   let best=-1,bl=0;
   for(let l=Math.floor(fps*60/200);l<=Math.ceil(fps);l++){
@@ -175,23 +191,51 @@ function detect(b){
   for(let bpm=b0*.97;bpm<=b0*1.03;bpm+=.05){
     const [p,s]=phase(bpm);if(s>bsc){bsc=s;bb=bpm;bph=p}
   }
-  const r=Math.round(bb);
-  if(Math.abs(bb-r)<.12){bb=r;bph=phase(r)[0]}
-  // refine: every strong onset near the grid gives a position within one beat
-  // (its time minus as many beat lengths as fit); average those, weighted by strength
-  const P=60*fps/bb; let emax=0;
-  for(let i=0;i<N;i++)if(env[i]>emax)emax=env[i];
-  for(let pass=0;pass<3;pass++){
-    let sw=0,sr2=0;
-    for(let i=1;i<N-1;i++){
-      const v=env[i]; if(v<emax*.25||v<env[i-1]||v<env[i+1])continue;
-      let q=((i-bph)%P+P)%P; if(q>P/2)q-=P;
-      if(Math.abs(q)<P/6){sw+=v;sr2+=v*q}
+  // --- precise pass: 1 ms onset curve, then a straight-line fit of onset time vs beat number ---
+  // (a frame's time is its centre; the earlier version used its start, which made offsets early)
+  const h2=Math.max(1,Math.round(sr/1000)),fs2=sr/h2,nb=Math.floor(Math.min(n,sr*240)/h2);
+  const sq=new Float64Array(nb),sl=new Float64Array(nb);
+  for(let b=0;b<nb;b++){let s=0,q=0;for(let j=b*h2,e=j+h2;j<e;j++){const v=(c0[j]+c1[j])*.5;s+=v*v;q+=lp[j]*lp[j]}sq[b]=s;sl[b]=q}
+  const nj=nb-4,os=new Float32Array(nj),ol=new Float32Array(nj);
+  const curve=(src,out)=>{
+    const L=new Float32Array(nj),o=new Float32Array(nj);
+    for(let j=0;j<nj;j++)L[j]=Math.log(1+60*Math.sqrt((src[j]+src[j+1]+src[j+2]+src[j+3])/(4*h2)));
+    for(let j=1;j<nj-1;j++)o[j]=Math.max(0,L[j+1]-L[j-1]);
+    for(let j=1;j<nj-1;j++)out[j]=(o[j-1]+2*o[j]+o[j+1])/4;
+  };
+  curve(sq,os);curve(sl,ol);
+  let s1=0,s2=0;for(let j=0;j<nj;j++){s1+=os[j];s2+=ol[j]}
+  const kk=s2>0?1.5*s1/s2:0;
+  let omax=0;
+  for(let j=0;j<nj;j++){os[j]+=kk*ol[j];if(os[j]>omax)omax=os[j]}
+  const pts=[]; // strong onset peaks: [time in s, strength]
+  for(let j=2;j<nj-2;j++){const v=os[j];if(v>=omax*.2&&v>=os[j-1]&&v>os[j+1])pts.push([(j+2)/fs2,v])}
+  let Ts=60/bb,a=(bph+.5)/fps,ok=false;
+  const fit=win=>{
+    let sw=0,sk=0,st=0,skk=0,skt=0,cnt=0;
+    for(const [t,w] of pts){
+      const k=Math.round((t-a)/Ts);
+      if(Math.abs(t-(a+k*Ts))>win)continue;
+      sw+=w;sk+=w*k;st+=w*t;skk+=w*k*k;skt+=w*k*t;cnt++;
     }
-    if(sw>0)bph+=sr2/sw;
+    const den=sw*skk-sk*sk;
+    if(cnt<6||Math.abs(den)<1e-9)return false;
+    const b=(sw*skt-sk*st)/den;a=(st-b*sk)/sw;Ts=b;return true;
+  };
+  for(const f of [1/6,1/6,1/8,1/8,1/12,1/12,1/16,1/16])ok=fit(Ts*f);
+  if(!ok){Ts=60/bb;a=(bph+.5)/fps}
+  else{
+    const r=Math.round(60/Ts);
+    if(Math.abs(60/Ts-r)<.05){
+      Ts=60/r;
+      for(let pass=0;pass<2;pass++){
+        let sw=0,sd=0;
+        for(const [t,w] of pts){const k=Math.round((t-a)/Ts),d=t-k*Ts-a;if(Math.abs(d)<Ts/12){sw+=w;sd+=w*d}}
+        if(sw>0)a+=sd/sw;
+      }
+    }
   }
-  bph=((bph%P)+P)%P;
-  return {bpm:+bb.toFixed(2),offset:bph/fps};
+  return {bpm:+(60/Ts).toFixed(3),offset:((a%Ts)+Ts)%Ts};
 }
 
 /* ---------- playback ---------- */
@@ -241,12 +285,34 @@ function loop(){draw();if(playing)requestAnimationFrame(loop)}
 
 /* ---------- tapping ---------- */
 addEventListener("keydown",e=>{
-  if(!playing||e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
   const t=e.target.tagName; if(t==="INPUT"&&e.target.type==="number"||t==="TEXTAREA"||t==="SELECT")return;
+  if(e.code==="Space"){
+    e.preventDefault();
+    if(!e.repeat&&audio){if(t==="BUTTON")e.target.blur();playing?pause():play()}
+    return;
+  }
+  if(e.code==="ArrowLeft"||e.code==="ArrowRight"){
+    e.preventDefault(); if(audio)seekBy(e.code==="ArrowLeft"?-1:1); return;
+  }
+  if(!playing||e.repeat||!/^(Key[A-Z]|Digit[0-9]|Numpad[0-9])$/.test(e.code))return;
   e.preventDefault(); taps.push(getPos()); update();
 });
+addEventListener("keyup",e=>{
+  const t=e.target.tagName;
+  if(e.code==="Space"&&!(t==="INPUT"&&e.target.type==="number"||t==="TEXTAREA"||t==="SELECT"))e.preventDefault();
+});
+function seekBy(d){
+  const p=Math.min(dur,Math.max(0,getPos()+d));
+  if(playing){audio.currentTime=p;aT=p;aP=performance.now();lastP=p}
+  else{pausePos=p;draw()}
+}
 
 /* ---------- snapping ---------- */
+function del(sn){
+  const s=new Set(sn.idx);
+  taps=taps.filter((_,i)=>!s.has(i));update();
+}
 function params(){return {bpm:Math.max(1,+$("bpm").value||120),off:+$("off").value||0}}
 function update(){
   const {bpm,off}=params(); const on=divs.filter(d=>d[2]).map(d=>d[1]);
@@ -261,6 +327,11 @@ function update(){
   const secs=$("fmt").value==="s";
   const lab=x=>secs?+x.s.toFixed(3):+x.b.toFixed(4);
   $("out").value=snapped.map(lab).join(", ");
+  const L=$("list");L.innerHTML="";
+  snapped.forEach(sn=>{
+    const b=document.createElement("button");b.className="tg";b.textContent=lab(sn)+" ×";
+    b.setAttribute("aria-label","Delete "+lab(sn));b.onclick=()=>del(sn);L.appendChild(b);
+  });
   $("count").textContent=taps.length+" taps";
   draw();
 }
