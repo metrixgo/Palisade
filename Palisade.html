@@ -77,12 +77,23 @@ textarea{width:100%;height:120px;border:1px solid var(--line);border-radius:10px
   <span id="count" id="count">0 taps</span>
 </div>
 
+<div class="row" id="selrow" style="display:none"><span id="seltxt"></span><button id="seldel">Delete</button></div>
+
 <div class="sec">
   <label>Snap to (beats)</label>
   <div class="chips" id="chips"></div>
   <div class="row" style="margin:12px 0 0">
     <label for="cust">1 /</label><input id="cust" type="number" min="1" max="64" step="1" placeholder="n">
     <button id="add">Add</button>
+  </div>
+</div>
+
+<div class="sec">
+  <label>Shift (beats)</label>
+  <div class="row" style="margin:0">
+    <input id="amt" type="number" step="0.05" min="0" value="0.25" aria-label="Shift amount in beats">
+    <label>Marks</label><button id="mL" aria-label="Shift marks earlier">◀</button><button id="mR" aria-label="Shift marks later">▶</button>
+    <label>Grid</label><button id="gL" aria-label="Shift grid earlier">◀</button><button id="gR" aria-label="Shift grid later">▶</button>
   </div>
 </div>
 
@@ -102,7 +113,7 @@ textarea{width:100%;height:120px;border:1px solid var(--line);border-radius:10px
 const $=id=>document.getElementById(id);
 let ac=null,buf=null,pk=null,fps=200,dur=0,mx=1;
 let audio=null,url=null,playing=false,pausePos=0,rate=1,aT=0,aP=0,lastP=0;
-let taps=[],snapped=[],bins=null,binDur=.02;
+let taps=[],snapped=[],bins=null,binDur=.02,sel=null;
 let divs=[["2",2,0],["1",1,0],["1/2",.5,0],["1/3",1/3,0],["1/4",.25,1],["1/6",1/6,0],["1/8",.125,0],["1/12",1/12,0],["1/16",.0625,0]];
 
 /* ---------- audio loading ---------- */
@@ -287,6 +298,7 @@ function loop(){draw();if(playing)requestAnimationFrame(loop)}
 addEventListener("keydown",e=>{
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   const t=e.target.tagName; if(t==="INPUT"&&e.target.type==="number"||t==="TEXTAREA"||t==="SELECT")return;
+  if((e.code==="Delete"||e.code==="Backspace")&&sel!==null){e.preventDefault();delSel();return}
   if(e.code==="Space"){
     e.preventDefault();
     if(!e.repeat&&audio){if(t==="BUTTON")e.target.blur();playing?pause():play()}
@@ -313,6 +325,22 @@ function del(sn){
   const s=new Set(sn.idx);
   taps=taps.filter((_,i)=>!s.has(i));update();
 }
+function showSel(){
+  const sn=snapped.find(x=>Math.round(x.b*1e6)===sel);
+  $("selrow").style.display=sn?"flex":"none";
+  if(sn)$("seltxt").textContent="Beat "+(+sn.b.toFixed(4));
+}
+function delSel(){
+  const sn=snapped.find(x=>Math.round(x.b*1e6)===sel);
+  if(sn){sel=null;del(sn)}
+}
+$("seldel").onclick=e=>{delSel();e.currentTarget.blur()};
+// shift: Marks moves every recorded tap; Grid moves the offset
+const amtv=()=>Math.abs(+$("amt").value)||0;
+function shiftMarks(dir){taps=taps.map(t=>t+dir*amtv()*60/params().bpm);sel=null;update()}
+function shiftGrid(dir){const p=params();$("off").value=(p.off+dir*amtv()*60/p.bpm).toFixed(3);update()}
+[["mL",()=>shiftMarks(-1)],["mR",()=>shiftMarks(1)],["gL",()=>shiftGrid(-1)],["gR",()=>shiftGrid(1)]]
+  .forEach(([id,f])=>{$(id).onclick=e=>{f();e.currentTarget.blur()}});
 function params(){return {bpm:Math.max(1,+$("bpm").value||120),off:+$("off").value||0}}
 function update(){
   const {bpm,off}=params(); const on=divs.filter(d=>d[2]).map(d=>d[1]);
@@ -324,6 +352,8 @@ function update(){
     if(m)m.idx.push(i);else map.set(key,{b:c,idx:[i]});
   });
   snapped=[...map.values()].sort((a,b)=>a.b-b.b).map(x=>({b:x.b,idx:x.idx,s:off+x.b*60/bpm}));
+  if(sel!==null&&!snapped.some(x=>Math.round(x.b*1e6)===sel))sel=null;
+  showSel();
   const secs=$("fmt").value==="s";
   const lab=x=>secs?+x.s.toFixed(3):+x.b.toFixed(4);
   $("out").value=$("fmt").value==="t"?snapped.map(x=>"tap;"+lab(x)).join("\n"):snapped.map(lab).join(", ");
@@ -362,6 +392,12 @@ $("copy").onclick=async e=>{
 
 /* ---------- drawing ---------- */
 const cv=$("cv"),g=cv.getContext("2d");
+cv.onclick=e=>{
+  const r=cv.getBoundingClientRect(),t=getPos()+(e.clientX-r.left-r.width/2)/150;
+  let best=null,bd=8/150;
+  for(const sn of snapped){const x=Math.abs(sn.s-t);if(x<bd){bd=x;best=sn}}
+  sel=best?Math.round(best.b*1e6):null;showSel();draw();
+};
 function size(){const d=devicePixelRatio||1;cv.width=cv.clientWidth*d;cv.height=cv.clientHeight*d;draw()}
 addEventListener("resize",size);
 function draw(){
@@ -388,7 +424,13 @@ function draw(){
   }
   // snapped taps
   g.fillStyle=col("--deep");
-  for(const s of snapped){const x=W/2+(s.s-pos)*pps;if(x>-4&&x<W+4)g.fillRect(Math.round(x)-d,0,2*d,H)}
+  for(const s of snapped){
+    const x=W/2+(s.s-pos)*pps;
+    if(x>-4&&x<W+4){
+      const on=Math.round(s.b*1e6)===sel,w=on?4*d:2*d;
+      g.fillStyle=on?"#e8821e":col("--deep");g.fillRect(Math.round(x-w/2),0,w,H);
+    }
+  }
   // playhead
   g.fillStyle=col("--ink");g.fillRect(Math.round(W/2),0,d,H);
   // beat numbers
